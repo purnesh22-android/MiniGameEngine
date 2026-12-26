@@ -11,13 +11,19 @@
 #include <memory>
 #include <random>
 #include <algorithm>
+#include <cstdlib>
+#include <ctime>
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
 // --- CONFIG ---
 const int WINDOW_W = 1024;
 const int WINDOW_H = 1024;
-const char* BACKGROUND_PNG = "assets/Gemini_Generated_Image_i12muti12muti12m.png"; // background
-const char* ASTEROID_PNG   = "assets/Gemini_Generated_Image_hac8khac8khac8kh.png"; // asteroid spritesheet
-const char* SHIP_PNG       = "assets/Gemini_Generated_Image_l31fw7l31fw7l31f.png"; // ship
+const char* BACKGROUND_PNG = "assets/background.png"; // background
+const char* ASTEROID_PNG   = "assets/asteroid.png"; // asteroid
+const char* SHIP_PNG       = "assets/ship.png"; // ship
 
 // Utility
 struct Vec { float x, y; Vec(float a=0,float b=0):x(a),y(b){}; Vec operator+(const Vec&o)const{return Vec(x+o.x,y+o.y);} Vec&operator+=(const Vec&o){x+=o.x;y+=o.y;return *this;} Vec operator-(const Vec&o)const{return Vec(x-o.x,y-o.y);} Vec operator*(float s)const{return Vec(x*s,y*s);} };
@@ -49,7 +55,11 @@ struct Engine {
         IMG_Quit(); SDL_Quit();
     }
     std::unique_ptr<Texture> loadTexture(const char* path){
-        SDL_Surface* surf = IMG_Load(path);
+        // Look for assets next to the executable, so the game runs from any directory.
+        char* base = SDL_GetBasePath();
+        std::string full = std::string(base ? base : "") + path;
+        SDL_free(base);
+        SDL_Surface* surf = IMG_Load(full.c_str());
         if(!surf){ printf("IMG_Load %s failed: %s\n", path, IMG_GetError()); return nullptr; }
         SDL_Texture* t = SDL_CreateTextureFromSurface(ren, surf);
         if(!t){ printf("CreateTextureFromSurface: %s\n", SDL_GetError()); SDL_FreeSurface(surf); return nullptr; }
@@ -86,8 +96,7 @@ struct Entity {
 
 struct Bullet: public Entity {
     float lifespan = 2.0f;
-    std::unique_ptr<Texture>* bulletTex;
-    Bullet(const Vec&p,const Vec&v,std::unique_ptr<Texture>*t):bulletTex(t){ pos=p; vel=v; radius=4; }
+    Bullet(const Vec&p,const Vec&v){ pos=p; vel=v; radius=4; }
     void update(float dt) override{
         pos += vel*dt;
         lifespan -= dt; if(lifespan<=0) dead=true;
@@ -95,7 +104,9 @@ struct Bullet: public Entity {
         if(pos.y<0) pos.y += WINDOW_H; if(pos.y>WINDOW_H) pos.y -= WINDOW_H;
     }
     void render() override{
-        if(bulletTex && (*bulletTex)) engine.drawTexture((*bulletTex).get(), pos.x, pos.y, 0.0f, 0.1f, 0.1f);
+        SDL_Rect dot{ (int)pos.x - 3, (int)pos.y - 3, 6, 6 };
+        SDL_SetRenderDrawColor(engine.ren, 255, 210, 90, 255);
+        SDL_RenderFillRect(engine.ren, &dot);
     }
 };
 
@@ -112,17 +123,16 @@ struct Asteroid: public Entity {
     }
     void render() override{
         if(!tex || !(*tex)) return;
-        float scale = 0.5f + 0.5f * size;
+        float scale = radius * 2.3f / (*tex)->w; // match the hitbox
         engine.drawTexture((*tex).get(), pos.x, pos.y, angle, scale, scale);
     }
 };
 
 struct Player: public Entity {
     std::unique_ptr<Texture>* shipTex;
-    std::unique_ptr<Texture>* bulletTex;
     float thrust = 0;
     float shootCooldown = 0;
-    Player(std::unique_ptr<Texture>*s, std::unique_ptr<Texture>*b):shipTex(s),bulletTex(b){ pos = Vec(WINDOW_W/2, WINDOW_H/2); radius=20; }
+    Player(std::unique_ptr<Texture>*s):shipTex(s){ pos = Vec(WINDOW_W/2, WINDOW_H/2); radius=20; }
     void update(float dt) override{
         pos += vel*dt;
         vel = vel * (1.0f - clampf(dt*1.5f, 0.0f, 1.0f));
@@ -131,7 +141,10 @@ struct Player: public Entity {
         if(shootCooldown>0) shootCooldown -= dt;
     }
     void render() override{
-        if(shipTex && (*shipTex)) engine.drawTexture((*shipTex).get(), pos.x, pos.y, angle, 0.5f, 0.5f);
+        if(shipTex && (*shipTex)) {
+            float scale = 80.0f / (*shipTex)->w;
+            engine.drawTexture((*shipTex).get(), pos.x, pos.y, angle + 90.0f, scale, scale); // art points up
+        }
     }
     bool canShoot(){ return shootCooldown <= 0.0f; }
     std::unique_ptr<Bullet> shoot(){
@@ -140,7 +153,7 @@ struct Player: public Entity {
         Vec bpos = pos + dir * (radius + 8);
         Vec bvel = vel + dir * 400.0f;
         shootCooldown = 0.18f;
-        return std::make_unique<Bullet>(bpos, bvel, bulletTex);
+        return std::make_unique<Bullet>(bpos, bvel);
     }
 };
 
@@ -156,7 +169,6 @@ struct Game {
     std::unique_ptr<Texture> background;
     std::unique_ptr<Texture> asteroidTex;
     std::unique_ptr<Texture> shipTex;
-    std::unique_ptr<Texture> bulletTex;
 
     std::unique_ptr<Player> player;
     std::vector<std::unique_ptr<Entity>> entities;
@@ -170,9 +182,8 @@ struct Game {
         background = engine.loadTexture(BACKGROUND_PNG);
         asteroidTex = engine.loadTexture(ASTEROID_PNG);
         shipTex = engine.loadTexture(SHIP_PNG);
-        bulletTex = shipTex;
         if(!background || !asteroidTex || !shipTex){ printf("Failed to load one or more textures.\n"); return false; }
-        player = std::make_unique<Player>(&shipTex, &bulletTex);
+        player = std::make_unique<Player>(&shipTex);
         for(int i=0;i<6;i++) spawnAsteroid(2);
         return true;
     }
@@ -222,20 +233,23 @@ struct Game {
         if(shoot && player->canShoot()){ entities.push_back(player->shoot()); }
         player->update(dt);
         for(auto &e : entities) e->update(dt);
-        for(auto &ent : entities){
-            if(ent->dead) continue;
-            Asteroid* a = dynamic_cast<Asteroid*>(ent.get());
+        // splitAsteroid() grows `entities`, so loop by index over the original items only.
+        const size_t count = entities.size();
+        for(size_t i=0;i<count;i++){
+            if(entities[i]->dead) continue;
+            Asteroid* a = dynamic_cast<Asteroid*>(entities[i].get());
             if(!a) continue;
             if(circleCollision(a, player.get())){
                 player->pos = Vec(WINDOW_W/2, WINDOW_H/2); player->vel=Vec(); player->angle=0;
             }
-            for(auto &b : entities){
-                if(b->dead) continue;
-                Bullet* bl = dynamic_cast<Bullet*>(b.get());
+            for(size_t j=0;j<count;j++){
+                if(entities[j]->dead) continue;
+                Bullet* bl = dynamic_cast<Bullet*>(entities[j].get());
                 if(!bl) continue;
                 if(circleCollision(a, bl)){
                     bl->dead = true; a->dead = true;
                     splitAsteroid(a);
+                    break; // this asteroid is gone
                 }
             }
         }
@@ -251,6 +265,7 @@ struct Game {
 } game;
 
 int main(int argc, char** argv){
+    std::srand((unsigned)std::time(nullptr));
     if(!engine.init("Mini Asteroid Shooter", WINDOW_W, WINDOW_H)) return -1;
     if(!game.init()){
         printf("Game init failed.\n"); return -1;
