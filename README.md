@@ -49,6 +49,10 @@ MiniGameEngine/
 - [ ] Sound effects
 - [ ] Split the engine and game into separate files
 
+## 🎨 Art
+
+The ship, asteroid and background images were generated with Google Gemini.
+
 ## 📝 License
 
 [MIT](LICENSE)
